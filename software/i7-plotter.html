@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SparkX i7 Pen Plotter – SVG to G-code</title>
+<style>
+  :root { --bg:#f4f5f7; --panel:#fff; --ink:#1d2330; --muted:#677084; --line:#dde1e8; --accent:#1a73e8; --warn:#b3261e; --ok:#1e7d32; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:12px 18px; background:var(--panel); border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  header span { color:var(--muted); }
+  main { display:grid; grid-template-columns:340px 1fr; gap:14px; padding:14px; align-items:start; }
+  @media (max-width:900px){ main{ grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-bottom:12px; }
+  .panel h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 8px; }
+  label { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:5px 0; }
+  label > span { flex:1; }
+  input[type=number], select { width:96px; padding:4px 6px; border:1px solid var(--line); border-radius:5px; font:inherit; }
+  input[type=checkbox] { width:16px; height:16px; }
+  button { font:inherit; padding:7px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  #drop { border:2px dashed var(--line); border-radius:8px; padding:18px; text-align:center; color:var(--muted); cursor:pointer; }
+  #drop.over { border-color:var(--accent); color:var(--accent); }
+  #canvasWrap { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; }
+  canvas { width:100%; height:auto; display:block; }
+  #stats { margin-top:8px; color:var(--muted); display:flex; gap:16px; flex-wrap:wrap; }
+  #msgs div { padding:6px 8px; border-radius:5px; margin-top:6px; font-size:13px; }
+  .warn { background:#fdecea; color:var(--warn); }
+  .info { background:#e8f0fe; color:#174ea6; }
+  .good { background:#e6f4ea; color:var(--ok); }
+  .legend { display:flex; gap:14px; color:var(--muted); font-size:12px; margin-top:6px; flex-wrap:wrap; }
+  .legend i { display:inline-block; width:18px; height:3px; vertical-align:middle; margin-right:5px; }
+  details summary { cursor:pointer; color:var(--muted); }
+  #svgHost { position:absolute; left:-10000px; top:0; opacity:0; pointer-events:none; }
+  small { color:var(--muted); }
+  .quick { border-color:var(--accent); }
+  .quick ol { margin:0; padding-left:20px; } .quick li { margin:3px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SparkX i7 Pen Plotter</h1>
+  <span>SVG → G-code with automatic Z pen lift · runs offline in your browser</span>
+</header>
+<main>
+<div>
+  <div class="panel quick">
+    <h2>Start here</h2>
+    <ol>
+      <li><b>Once:</b> type your printer's IP address in <i>4 · Send to printer</i> (printer screen → Settings → Network).</li>
+      <li>Pick a drawing: drop in an SVG, or try an example.</li>
+      <li><b>Pen pulled up into the tube, bed empty</b>, then press <b>▶ Plot it</b>.</li>
+      <li>The printer homes, then waits 45 s over the paper area. In that time: tape the paper down, pull the wedge so the pen drops onto the paper, push the wedge back in.</li>
+      <li>It draws. When it beeps at the end, pull the pen up.</li>
+    </ol>
+  </div>
+
+  <div class="panel">
+    <h2>1 · Drawing</h2>
+    <div id="drop">Drop an SVG here or click to choose<input id="file" type="file" accept=".svg,image/svg+xml" hidden></div>
+    <div class="row"><button id="flange">Example: engineering drawing</button><button id="demo">Example: star &amp; spiral</button><button id="calib">Calibration pattern</button></div>
+  </div>
+
+  <div class="panel">
+    <h2>2 · Size &amp; position on the bed</h2>
+    <label><span>Width (mm)</span><input id="w" type="number" step="0.5" min="1"></label>
+    <label><span>Height (mm)</span><input id="h" type="number" step="0.5" min="1"></label>
+    <label><span>Keep aspect ratio</span><input id="keep" type="checkbox" checked></label>
+    <label><span>Left edge X (mm)</span><input id="x0" type="number" step="0.5"></label>
+    <label><span>Front edge Y (mm)</span><input id="y0" type="number" step="0.5"></label>
+    <label><span>Rotate 90°</span><input id="rot" type="checkbox"></label>
+    <div class="row"><button id="fit">Fit to drawable area</button><button id="actual">Actual size</button><button id="center">Center</button></div>
+    <small>Coordinates are where the <b>pen</b> touches the bed. X=0,Y=0 is the front-left corner.</small>
+  </div>
+
+  <div class="panel">
+    <h2>3 · Pen &amp; motion</h2>
+    <label><span><b>Speed</b></span><select id="quality"><option value="fast">Fast</option><option value="normal">Normal</option><option value="fine">Fine (steadiest lines)</option><option value="custom">Custom</option></select></label>
+    <label><span>Pen-touch height (mm)</span><input id="zTouch" type="number" step="0.1"></label>
+    <label><span>Pen down: press (mm)</span><input id="press" type="number" step="0.1" min="0"></label>
+    <label><span>Pen up: lift (mm)</span><input id="lift" type="number" step="0.1" min="0.5"></label>
+    <label><span>Draw speed (mm/s)</span><input id="vDraw" type="number" step="1" min="1"></label>
+    <label><span>Travel speed (mm/s)</span><input id="vTravel" type="number" step="1" min="1"></label>
+    <label><span>Z speed (mm/s, max 20)</span><input id="vZ" type="number" step="1" min="1" max="20"></label>
+    <label><span>Acceleration (mm/s², lower = steadier lines)</span><input id="accel" type="number" step="100" min="200"></label>
+    <label><span>Optimize path order</span><input id="opt" type="checkbox" checked></label>
+    <label><span>Pause between colours</span><input id="colours" type="checkbox" checked></label>
+    <label><span>Skip shapes without stroke</span><input id="strokeOnly" type="checkbox"></label>
+    <label><span>Curve tolerance (mm)</span><input id="tol" type="number" step="0.01" min="0.01"></label>
+  </div>
+
+  <div class="panel">
+    <details>
+      <summary>Machine settings (calibrate once)</summary>
+      <label><span>Bed X max (mm)</span><input id="bedX" type="number"></label>
+      <label><span>Bed Y max (mm)</span><input id="bedY" type="number"></label>
+      <label><span>Pen offset X (pen − nozzle)</span><input id="offX" type="number" step="0.1"></label>
+      <label><span>Pen offset Y (pen − nozzle)</span><input id="offY" type="number" step="0.1"></label>
+      <label><span>Home at start (pen pulled up, bed empty when you press Plot)</span><input id="home" type="checkbox"></label>
+      <label><span>Wait-for-user method</span>
+        <select id="waitMode"><option value="dwell">Countdown (G4)</option><option value="PAUSE">Klipper PAUSE</option><option value="M0">M0</option></select></label>
+      <label><span>Countdown length (s)</span><input id="dwell" type="number" min="5" step="1"></label>
+      <div class="row"><button id="reset">Reset to defaults</button></div>
+      <small>Offsets are estimates from Creality's toolhead CAD. Run the calibration pattern once and correct them (see the guide).</small>
+    </details>
+  </div>
+
+  <div class="panel">
+    <div class="row" style="margin-top:0"><button class="primary" id="dl" disabled>Download G-code</button><button id="dlSetup">Pen setup G-code</button></div>
+    <div id="msgs"></div>
+    <small>Creality Print's G-code viewer can't open plotter files (they never extrude, so it calls them "not valid"). That's expected: the preview here is your check. Send the file with the buttons below, upload it in Fluidd, or copy it to a USB stick.</small>
+  </div>
+
+  <div class="panel">
+    <h2>4 · Send to printer (Wi-Fi)</h2>
+    <label><span>Printer IP address</span><input id="printerIp" type="text" placeholder="192.168.1.50" style="width:140px"></label>
+    <label><span>Moonraker port</span><input id="printerPort" type="number" step="1"></label>
+    <label><span>Start right after upload</span><input id="startNow" type="checkbox"></label>
+    <div class="row"><button class="primary" id="sendDrawing" disabled>▶ Plot it (send &amp; start)</button><button id="sendSetup">Send pen setup</button><button id="openFluidd">Open Fluidd</button></div>
+    <div id="sendMsg"></div>
+    <small><b>Don't start plotter files from the printer's screen.</b> The screen always runs its own preparation first (bed probing, heating to 220 °C, purging filament). Start them here with <i>Start right after upload</i>, or with Fluidd's print button. The IP is on the printer's screen under network settings, and your computer must be on the same Wi-Fi.</small>
+  </div>
+</div>
+
+<div>
+  <div id="canvasWrap">
+    <canvas id="cv" width="1000" height="1000"></canvas>
+    <div class="legend">
+      <span><i style="background:#c7d2e3"></i>bed</span>
+      <span><i style="background:#9fd3a8"></i>area the pen can reach</span>
+      <span><i style="background:#1d2330"></i>pen down</span>
+      <span><i style="background:#e8710a"></i>pen-up travel</span>
+    </div>
+    <div id="stats"></div>
+  </div>
+</div>
+</main>
+<div id="svgHost"></div>
+
+<script>
+// SparkX i7 Pen Plotter - SVG to G-code. MIT License. No network access, no dependencies.
+"use strict";
+// ---------------------------------------------------------------- settings
+const DEFAULTS = {
+  w: 120, h: 120, keep: true, x0: 70, y0: 20, rot: false,
+  quality: "fast", zTouch: 10, press: 0.6, lift: 0.6, vDraw: 120, vTravel: 300, vZ: 20, accel: 5000, joinGap: 0.4,
+  opt: true, colours: true, strokeOnly: false, tol: 0.1,
+  bedX: 260, bedY: 260, offX: 6.35, offY: -88.0, home: true, waitMode: "dwell", dwell: 45,
+  printerIp: "", printerPort: 7125, startNow: true,
+};
+const STORE = "i7plotter.settings.v6";
+// Speed presets. Plot time is mostly pen lifts: the i7 limits Z acceleration to 100 mm/s², so short lifts matter most.
+const PRESETS = {
+  fast:   { press: 0.6, lift: 0.6, vDraw: 120, vTravel: 300, accel: 5000, scv: 8 },
+  normal: { press: 0.8, lift: 1.0, vDraw: 80,  vTravel: 250, accel: 3000, scv: 5 },
+  fine:   { press: 1.0, lift: 1.5, vDraw: 40,  vTravel: 150, accel: 1500, scv: 5 },
+};
+const $ = id => document.getElementById(id);
+function loadStored() {
+  try {
+    const cur = localStorage.getItem(STORE); if (cur) return JSON.parse(cur);
+    const old = JSON.parse(localStorage.getItem("i7plotter.settings.v5") || localStorage.getItem("i7plotter.settings.v4") || localStorage.getItem("i7plotter.settings.v3") || localStorage.getItem("i7plotter.settings.v2") || "{}");
+    for (const k of ["home", "startNow", "press", "lift", "vDraw", "vTravel", "vZ", "dwell", "accel", "quality"]) delete old[k];   // keep older settings, adopt the new defaults
+    return old;
+  } catch (e) { return {}; }
+}
+const S = Object.assign({}, DEFAULTS, loadStored());
+const fields = Object.keys(DEFAULTS);
+
+function writeFields() {
+  for (const k of fields) { const el = $(k); if (!el) continue; if (el.type === "checkbox") el.checked = !!S[k]; else el.value = S[k]; }
+}
+function readField(k) {
+  const el = $(k);
+  if (el.type === "checkbox") return el.checked;
+  if (el.tagName === "SELECT") return el.value;
+  if (el.type === "text") return el.value.trim();
+  const v = parseFloat(el.value); return Number.isFinite(v) ? v : DEFAULTS[k];
+}
+function save() { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) { /* storage unavailable: settings last for this session */ } }
+
+// ---------------------------------------------------------------- geometry state
+// drawing = { layers: [{colour, paths:[[ [x,y],... ]]}], bbox:{minX,minY,maxX,maxY}, name }
+let drawing = null;
+
+// Reachable area for the PEN in bed coordinates (pen = nozzle + offset)
+function reach() {
+  return {
+    minX: Math.max(0, 0 + S.offX), maxX: Math.min(S.bedX, S.bedX + S.offX),
+    minY: Math.max(0, 0 + S.offY), maxY: Math.min(S.bedY, S.bedY + S.offY),
+  };
+}
+
+// ---------------------------------------------------------------- SVG parsing
+const CMD_RE = /[MmLlHhVvCcSsQqTtAaZz]/;
+function parsePathData(d) {
+  // returns list of commands {c, a:[numbers]} with arc flags handled
+  const out = []; let i = 0; const n = d.length; let cmd = null;
+  const isWs = ch => ch === " " || ch === "," || ch === "\n" || ch === "\t" || ch === "\r";
+  function skip() { while (i < n && isWs(d[i])) i++; }
+  function num() {
+    skip(); const m = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(d.slice(i, i + 40));
+    if (!m) return null; i += m[0].length; return parseFloat(m[0]);
+  }
+  function flag() { skip(); const ch = d[i]; if (ch === "0" || ch === "1") { i++; return ch === "1" ? 1 : 0; } return null; }
+  const argc = { m:2, l:2, h:1, v:1, c:6, s:4, q:4, t:2, a:7, z:0 };
+  while (i < n) {
+    skip(); if (i >= n) break;
+    if (CMD_RE.test(d[i])) { cmd = d[i++]; if (cmd === "z" || cmd === "Z") { out.push({ c: cmd, a: [] }); continue; } }
+    if (!cmd) break;
+    const k = argc[cmd.toLowerCase()]; const a = [];
+    for (let j = 0; j < k; j++) {
+      const v = (cmd.toLowerCase() === "a" && (j === 3 || j === 4)) ? flag() : num();
+      if (v === null) { i = n; break; } a.push(v);
+    }
+    if (a.length < k) break;
+    out.push({ c: cmd, a });
+    if (cmd === "M") cmd = "L"; else if (cmd === "m") cmd = "l"; // implicit lineto after moveto
+  }
+  return out;
+}
+
+// Flatten to polylines (in element user space). curve sampling uses `segs(len)` callback.
+function flattenPath(cmds, mat, tol) {
+  const polys = []; let cur = null; let x = 0, y = 0, sx = 0, sy = 0, pcx = null, pcy = null, pqx = null, pqy = null, prev = "";
+  const T = (px, py) => [mat.a * px + mat.c * py + mat.e, mat.b * px + mat.d * py + mat.f];
+  const scale = Math.sqrt(Math.abs(mat.a * mat.d - mat.b * mat.c)) || 1;
+  const steps = len => Math.max(2, Math.min(400, Math.ceil(Math.sqrt((len * scale) / (tol * 0.5)) )));
+  function start(px, py) { if (cur && cur.length > 1) polys.push(cur); cur = [T(px, py)]; }
+  function line(px, py) { if (!cur) cur = [T(x, y)]; cur.push(T(px, py)); }
+  for (const { c, a } of cmds) {
+    const rel = c === c.toLowerCase(); const C = c.toUpperCase();
+    const ox = rel ? x : 0, oy = rel ? y : 0;
+    if (C === "M") { x = ox + a[0]; y = oy + a[1]; sx = x; sy = y; start(x, y); }
+    else if (C === "L") { x = ox + a[0]; y = oy + a[1]; line(x, y); }
+    else if (C === "H") { x = (rel ? x : 0) + a[0]; line(x, y); }
+    else if (C === "V") { y = (rel ? y : 0) + a[0]; line(x, y); }
+    else if (C === "Z") { line(sx, sy); x = sx; y = sy; if (cur && cur.length > 1) polys.push(cur); cur = [T(x, y)]; }
+    else if (C === "C" || C === "S") {
+      let x1, y1, x2, y2, ex, ey;
+      if (C === "C") { x1 = ox + a[0]; y1 = oy + a[1]; x2 = ox + a[2]; y2 = oy + a[3]; ex = ox + a[4]; ey = oy + a[5]; }
+      else { const refl = /[CS]/i.test(prev); x1 = refl ? 2 * x - pcx : x; y1 = refl ? 2 * y - pcy : y; x2 = ox + a[0]; y2 = oy + a[1]; ex = ox + a[2]; ey = oy + a[3]; }
+      const len = Math.hypot(x1 - x, y1 - y) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(ex - x2, ey - y2);
+      const k = steps(len); if (!cur) cur = [T(x, y)];
+      for (let j = 1; j <= k; j++) { const t = j / k, u = 1 - t;
+        cur.push(T(u*u*u*x + 3*u*u*t*x1 + 3*u*t*t*x2 + t*t*t*ex, u*u*u*y + 3*u*u*t*y1 + 3*u*t*t*y2 + t*t*t*ey)); }
+      pcx = x2; pcy = y2; x = ex; y = ey;
+    }
+    else if (C === "Q" || C === "T") {
+      let x1, y1, ex, ey;
+      if (C === "Q") { x1 = ox + a[0]; y1 = oy + a[1]; ex = ox + a[2]; ey = oy + a[3]; }
+      else { const refl = /[QT]/i.test(prev); x1 = refl ? 2 * x - pqx : x; y1 = refl ? 2 * y - pqy : y; ex = ox + a[0]; ey = oy + a[1]; }
+      const len = Math.hypot(x1 - x, y1 - y) + Math.hypot(ex - x1, ey - y1);
+      const k = steps(len); if (!cur) cur = [T(x, y)];
+      for (let j = 1; j <= k; j++) { const t = j / k, u = 1 - t; cur.push(T(u*u*x + 2*u*t*x1 + t*t*ex, u*u*y + 2*u*t*y1 + t*t*ey)); }
+      pqx = x1; pqy = y1; x = ex; y = ey;
+    }
+    else if (C === "A") {
+      const ex = ox + a[5], ey = oy + a[6];
+      const pts = arcPoints(x, y, a[0], a[1], a[2], a[3], a[4], ex, ey, steps);
+      if (!cur) cur = [T(x, y)];
+      for (const p of pts) cur.push(T(p[0], p[1]));
+      x = ex; y = ey;
+    }
+    prev = C;
+  }
+  if (cur && cur.length > 1) polys.push(cur);
+  return polys;
+}
+
+function arcPoints(x1, y1, rx, ry, phiDeg, fa, fs, x2, y2, steps) {
+  if (rx === 0 || ry === 0) return [[x2, y2]];
+  rx = Math.abs(rx); ry = Math.abs(ry);
+  const phi = phiDeg * Math.PI / 180, cp = Math.cos(phi), sp = Math.sin(phi);
+  const dx = (x1 - x2) / 2, dy = (y1 - y2) / 2;
+  const x1p = cp * dx + sp * dy, y1p = -sp * dx + cp * dy;
+  let lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+  if (lam > 1) { const s = Math.sqrt(lam); rx *= s; ry *= s; }
+  const num = rx*rx*ry*ry - rx*rx*y1p*y1p - ry*ry*x1p*x1p, den = rx*rx*y1p*y1p + ry*ry*x1p*x1p;
+  let co = Math.sqrt(Math.max(0, num / den)); if (fa === fs) co = -co;
+  const cxp = co * rx * y1p / ry, cyp = -co * ry * x1p / rx;
+  const cx = cp * cxp - sp * cyp + (x1 + x2) / 2, cy = sp * cxp + cp * cyp + (y1 + y2) / 2;
+  const ang = (ux, uy, vx, vy) => { const a = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy); return a; };
+  const t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+  let dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+  if (!fs && dt > 0) dt -= 2 * Math.PI; else if (fs && dt < 0) dt += 2 * Math.PI;
+  const k = steps(Math.abs(dt) * Math.max(rx, ry)); const pts = [];
+  for (let j = 1; j <= k; j++) { const t = t1 + dt * j / k;
+    pts.push([cx + rx * Math.cos(t) * cp - ry * Math.sin(t) * sp, cy + rx * Math.cos(t) * sp + ry * Math.sin(t) * cp]); }
+  return pts;
+}
+
+function shapeToPathData(el) {
+  const g = n => parseFloat(el.getAttribute(n)) || 0;
+  switch (el.tagName.toLowerCase()) {
+    case "path": return el.getAttribute("d") || "";
+    case "line": return `M${g("x1")},${g("y1")}L${g("x2")},${g("y2")}`;
+    case "polyline": case "polygon": {
+      const nums = (el.getAttribute("points") || "").trim().split(/[\s,]+/).map(parseFloat).filter(Number.isFinite);
+      if (nums.length < 4) return "";
+      let d = `M${nums[0]},${nums[1]}`; for (let i = 2; i + 1 < nums.length; i += 2) d += `L${nums[i]},${nums[i + 1]}`;
+      return el.tagName.toLowerCase() === "polygon" ? d + "Z" : d;
+    }
+    case "rect": {
+      const x = g("x"), y = g("y"), w = g("width"), h = g("height"); if (w <= 0 || h <= 0) return "";
+      let rx = g("rx"), ry = g("ry"); if (!el.hasAttribute("rx")) rx = ry; if (!el.hasAttribute("ry")) ry = rx;
+      rx = Math.min(rx, w / 2); ry = Math.min(ry, h / 2);
+      if (!rx || !ry) return `M${x},${y}H${x + w}V${y + h}H${x}Z`;
+      return `M${x + rx},${y}H${x + w - rx}A${rx},${ry} 0 0 1 ${x + w},${y + ry}V${y + h - ry}A${rx},${ry} 0 0 1 ${x + w - rx},${y + h}` +
+             `H${x + rx}A${rx},${ry} 0 0 1 ${x},${y + h - ry}V${y + ry}A${rx},${ry} 0 0 1 ${x + rx},${y}Z`;
+    }
+    case "circle": { const cx = g("cx"), cy = g("cy"), r = g("r"); if (r <= 0) return "";
+      return `M${cx - r},${cy}A${r},${r} 0 1 0 ${cx + r},${cy}A${r},${r} 0 1 0 ${cx - r},${cy}Z`; }
+    case "ellipse": { const cx = g("cx"), cy = g("cy"), rx = g("rx"), ry = g("ry"); if (rx <= 0 || ry <= 0) return "";
+      return `M${cx - rx},${cy}A${rx},${ry} 0 1 0 ${cx + rx},${cy}A${rx},${ry} 0 1 0 ${cx - rx},${cy}Z`; }
+  }
+  return "";
+}
+
+function colourKey(el) {
+  const cs = getComputedStyle(el);
+  const pick = cs.stroke && cs.stroke !== "none" ? cs.stroke : (cs.fill && cs.fill !== "none" ? cs.fill : "rgb(0, 0, 0)");
+  return pick;
+}
+
+function loadSVGText(text, name) {
+  const host = $("svgHost"); host.innerHTML = "";
+  const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+  const root = doc.documentElement;
+  if (!root || root.nodeName.toLowerCase() !== "svg" || doc.querySelector("parsererror")) throw new Error("This file is not a valid SVG.");
+  root.querySelectorAll("script, foreignObject").forEach(n => n.remove());
+  const svg = document.importNode(root, true);
+  host.appendChild(svg);
+  const notes = [];
+  const rootInv = svg.getScreenCTM().inverse();
+  const mmPerUnit = svgMmPerUnit(svg);
+  const layers = new Map();
+  let skippedText = 0, skippedUse = 0, skippedImg = 0;
+  const all = svg.querySelectorAll("path,line,polyline,polygon,rect,circle,ellipse,text,use,image");
+  for (const el of all) {
+    if (el.closest("defs,clipPath,mask,symbol,marker,pattern")) continue;
+    const tag = el.tagName.toLowerCase();
+    if (tag === "text") { skippedText++; continue; }
+    if (tag === "use") { skippedUse++; continue; }
+    if (tag === "image") { skippedImg++; continue; }
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden") continue;
+    if (S.strokeOnly && (!cs.stroke || cs.stroke === "none")) continue;
+    if (cs.stroke === "none" && cs.fill === "none") continue;
+    const d = shapeToPathData(el); if (!d) continue;
+    const m = rootInv.multiply(el.getScreenCTM());
+    const polys = flattenPath(parsePathData(d), m, S.tol);
+    if (!polys.length) continue;
+    const key = colourKey(el);
+    if (!layers.has(key)) layers.set(key, []);
+    layers.get(key).push(...polys);
+  }
+  host.innerHTML = "";
+  if (skippedText) notes.push(["warn", `${skippedText} text element(s) skipped. Convert text to paths first (Inkscape: Path → Object to Path).`]);
+  if (skippedUse) notes.push(["warn", `${skippedUse} <use> clone(s) skipped. Unlink clones first (Inkscape: Edit → Clone → Unlink Clone).`]);
+  if (skippedImg) notes.push(["warn", `${skippedImg} embedded bitmap(s) skipped. Trace them to vectors first (Inkscape: Path → Trace Bitmap).`]);
+  const d = finishDrawing([...layers.entries()].map(([colour, paths]) => ({ colour, paths })), name, notes);
+  d.mmPerUnit = mmPerUnit; return d;
+}
+
+// physical size of one SVG user unit in mm (width/height attributes with units; px = 1/96 in)
+function svgMmPerUnit(svg) {
+  const UNIT = { mm: 1, cm: 10, in: 25.4, pt: 25.4 / 72, pc: 25.4 / 6, px: 25.4 / 96, "": 25.4 / 96 };
+  const vb = svg.viewBox && svg.viewBox.baseVal; const wAttr = svg.getAttribute("width") || "";
+  const m = /^\s*([\d.]+)\s*(mm|cm|in|pt|pc|px)?\s*$/.exec(wAttr);
+  if (!m) return 25.4 / 96;
+  const wmm = parseFloat(m[1]) * UNIT[m[2] || ""];
+  return vb && vb.width ? wmm / vb.width : UNIT[m[2] || ""];
+}
+
+function finishDrawing(layers, name, notes) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, count = 0;
+  for (const L of layers) for (const p of L.paths) for (const [x, y] of p) {
+    if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; count++;
+  }
+  if (!count) throw new Error("No drawable shapes found in this SVG.");
+  return { layers, bbox: { minX, minY, maxX: Math.max(maxX, minX + 1e-6), maxY: Math.max(maxY, minY + 1e-6) }, name, notes: notes || [] };
+}
+
+// ---------------------------------------------------------------- transform drawing → bed (pen) coordinates
+function srcSize() {
+  const b = drawing.bbox; const w = b.maxX - b.minX, h = b.maxY - b.minY;
+  return S.rot ? [h, w] : [w, h];
+}
+function toBed() {
+  // SVG y points down; on the bed the top of the picture should be at the back (larger Y).
+  const b = drawing.bbox; const [sw, sh] = srcSize();
+  const kx = S.w / sw, ky = S.h / sh;
+  const map = ([x, y]) => {
+    let u = x - b.minX, v = y - b.minY;           // 0..w, 0..h, v downwards
+    if (S.rot) { const t = u; u = (b.maxY - b.minY) - v; v = t; }   // rotate 90° clockwise
+    return [S.x0 + u * kx, S.y0 + (sh - v) * ky];
+  };
+  return drawing.layers.map(L => ({ colour: L.colour, paths: L.paths.map(p => simplify(p.map(map), Math.min(S.tol, 0.05))) }));
+}
+
+// Ramer–Douglas–Peucker
+function simplify(pts, eps) {
+  if (pts.length < 3) return pts;
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop(); const [ax, ay] = pts[a], [bx, by] = pts[b];
+    const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy); let md = -1, mi = -1;
+    for (let i = a + 1; i < b; i++) {
+      // closed or degenerate span: fall back to distance from the shared endpoint
+      const d = L < 1e-9 ? Math.hypot(pts[i][0] - ax, pts[i][1] - ay) : Math.abs(dy * pts[i][0] - dx * pts[i][1] + bx * ay - by * ax) / L;
+      if (d > md) { md = d; mi = i; }
+    }
+    if (md > eps) { keep[mi] = 1; stack.push([a, mi], [mi, b]); }
+  }
+  const out = pts.filter((_, i) => keep[i]);
+  return out.length === 2 && Math.hypot(out[0][0] - out[1][0], out[0][1] - out[1][1]) < 1e-3 ? [] : out;
+}
+
+// Greedy nearest-neighbour ordering with path reversal
+function orderPaths(paths, start) {
+  const P = paths.filter(p => p.length > 1); if (!S.opt) return P;
+  const used = new Uint8Array(P.length); const out = []; let [cx, cy] = start;
+  for (let n = 0; n < P.length; n++) {
+    let best = -1, bestD = Infinity, rev = false;
+    for (let i = 0; i < P.length; i++) {
+      if (used[i]) continue; const p = P[i];
+      const d0 = (p[0][0] - cx) ** 2 + (p[0][1] - cy) ** 2; if (d0 < bestD) { bestD = d0; best = i; rev = false; }
+      const e = p[p.length - 1]; const d1 = (e[0] - cx) ** 2 + (e[1] - cy) ** 2; if (d1 < bestD) { bestD = d1; best = i; rev = true; }
+    }
+    used[best] = 1; const p = rev ? P[best].slice().reverse() : P[best]; out.push(p); [cx, cy] = p[p.length - 1];
+  }
+  return out;
+}
+
+// Strokes that start (almost) where the previous one ended are drawn as one: no pen lift for gaps under joinGap mm
+function joinPaths(paths) {
+  const out = [];
+  for (const p of paths) {
+    const last = out[out.length - 1];
+    if (last) { const e = last[last.length - 1]; if (Math.hypot(e[0] - p[0][0], e[1] - p[0][1]) < S.joinGap) { last.push(...p.slice(1)); continue; } }
+    out.push(p.slice());
+  }
+  return out;
+}
+
+function plan() {
+  const layers = toBed().map(L => ({ colour: L.colour, paths: L.paths }));
+  let pos = [S.x0, S.y0];
+  const groups = S.colours ? layers : [{ colour: "all", paths: layers.flatMap(L => L.paths) }];
+  for (const g of groups) { g.paths = joinPaths(orderPaths(g.paths, pos)); if (g.paths.length) pos = g.paths[g.paths.length - 1].slice(-1)[0]; }
+  return groups.filter(g => g.paths.length);
+}
+
+// ---------------------------------------------------------------- G-code
+const f3 = v => (Math.round(v * 1000) / 1000).toFixed(3).replace(/\.?0+$/, "");
+function waitBlock(msg, secs = S.dwell) {
+  const lines = [`M117 ${msg}`];
+  if (S.waitMode === "PAUSE") lines.push("PAUSE");
+  else if (S.waitMode === "M0") lines.push("M0");
+  else lines.push(`G4 P${Math.round(secs * 1000)} ; you have ${secs} s`);
+  return lines;
+}
+function gcodeHeader(title) {
+  const zUp = S.zTouch + S.lift;
+  const g = [
+    `; ${title}`,
+    `; generated by SparkX i7 Pen Plotter (i7-plotter.html) ${new Date().toISOString()}`,
+    `; pen offset X${S.offX} Y${S.offY} | touch Z${S.zTouch} down Z${f3(S.zTouch - S.press)} up Z${f3(zUp)}`,
+    `; NO extrusion and NO heating in this file. Start with the pen pulled up into the tube - drop it onto the paper when asked.`,
+    S.home ? "; Homes at the start (G28): run it with NO paper on the bed." : "; Does NOT home: home from the printer screen first (no paper on the bed). If the printer isn't homed, Klipper refuses to move.",
+    "G21 ; mm", "G90 ; absolute",
+    "M104 S0 ; nozzle heater off", "M140 S0 ; bed heater off",
+    `SET_VELOCITY_LIMIT ACCEL=${S.accel} SQUARE_CORNER_VELOCITY=${(PRESETS[S.quality] || PRESETS.normal).scv} ; ${S.quality} speed`,
+  ];
+  if (S.home) g.push("G28 ; home all - pen pulled up, no paper on the bed");
+  g.push(`G0 Z${f3(Math.max(zUp, 20))} F${S.vZ * 60}`);
+  return g;
+}
+const RESTORE = "SET_VELOCITY_LIMIT ACCEL=10000 SQUARE_CORNER_VELOCITY=12 ; back to the i7's normal limits";
+function nozzle([x, y]) { return [x - S.offX, y - S.offY]; }
+
+function buildGcode(groups, title) {
+  const zDown = S.zTouch - S.press, zUp = S.zTouch + S.lift;
+  const g = gcodeHeader(title);
+  const first = groups[0].paths[0][0]; const [nx, ny] = nozzle(first);
+  // park over the first point at pen-touch height: tape the paper, let the pen rest on the paper, wedge in
+  g.push(`G0 X${f3(nx)} Y${f3(ny)} F${S.vTravel * 60}`, `G0 Z${f3(S.zTouch)} F${S.vZ * 60}`);
+  g.push(...waitBlock("Tape paper, drop pen on paper, wedge in"), "M117 Drawing...");
+  groups.forEach((grp, gi) => {
+    if (gi > 0) {
+      g.push(`G0 Z${f3(Math.max(zUp, 30))} F${S.vZ * 60}`);
+      g.push(...waitBlock(`Swap pen: colour ${gi + 1} of ${groups.length}`));
+      g.push(`G0 Z${f3(zUp)} F${S.vZ * 60}`);
+    }
+    g.push(`; ---- layer ${gi + 1}: ${grp.colour} (${grp.paths.length} paths)`);
+    let down = false;
+    for (let pi = 0; pi < grp.paths.length; pi++) {
+      const p = grp.paths[pi]; const [sx, sy] = nozzle(p[0]);
+      if (!down) g.push(`G0 X${f3(sx)} Y${f3(sy)} F${S.vTravel * 60}`, `G1 Z${f3(zDown)} F${S.vZ * 60}`);
+      else g.push(`G1 X${f3(sx)} Y${f3(sy)} F${S.vDraw * 60}`);
+      for (let i = 1; i < p.length; i++) { const [x, y] = nozzle(p[i]); g.push(`G1 X${f3(x)} Y${f3(y)} F${S.vDraw * 60}`); }
+      const end = p[p.length - 1], nxt = grp.paths[pi + 1];
+      down = !!nxt && Math.hypot(end[0] - nxt[0][0], end[1] - nxt[0][1]) < S.joinGap;     // next stroke starts here: keep the pen down
+      if (!down) g.push(`G0 Z${f3(zUp)} F${S.vZ * 60}`);
+    }
+  });
+  g.push(`G0 Z${f3(Math.max(zUp + 20, 40))} F${S.vZ * 60}`, `G0 Y${f3(Math.min(S.bedY, S.bedY))} F${S.vTravel * 60} ; bring the drawing forward`,
+         RESTORE, ...waitBlock("Done - pull the pen up now", 15),
+         "; the pen is pulled up before the file ends, so any routine the printer runs afterwards is safe",
+         "; afterwards the printer switches its motors off: home again (pen up, bed empty) before the next file");
+  return g.join("\n") + "\n";
+}
+
+function setupGcode() {
+  const r = reach(); const cx = (r.minX + r.maxX) / 2, cy = (r.minY + r.maxY) / 2; const [nx, ny] = nozzle([cx, cy]);
+  const g = gcodeHeader("Pen height setup");
+  g.push(`G0 X${f3(nx)} Y${f3(ny)} F${S.vTravel * 60}`, `G0 Z${f3(S.zTouch)} F${S.vZ * 60}`,
+    ...waitBlock("Pull wedge, let pen touch paper, push wedge in"),
+    `G0 Z${f3(S.zTouch + S.lift)} F${S.vZ * 60}`, `G1 Z${f3(S.zTouch - S.press)} F${S.vZ * 60}`,
+    `G1 X${f3(nx + 10)} F${S.vDraw * 60}`, `G0 Z${f3(S.zTouch + S.lift)} F${S.vZ * 60}`,
+    `G0 Z40 F${S.vZ * 60}`, RESTORE, ...waitBlock("Pen set - pull the pen up now", 15));
+  return g.join("\n") + "\n";
+}
+
+// ---------------------------------------------------------------- demo & calibration drawings
+function demoSVG() {
+  let star = ""; for (let i = 0; i < 10; i++) { const r = i % 2 ? 22 : 50, a = -Math.PI / 2 + i * Math.PI / 5; star += `${i ? "L" : "M"}${100 + r * Math.cos(a)},${100 + r * Math.sin(a)}`; }
+  let spiral = "M100,100"; for (let t = 0; t < 6 * Math.PI; t += 0.2) spiral += `L${100 + 1.4 * t * Math.cos(t)},${100 + 1.4 * t * Math.sin(t)}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200mm" height="200mm">
+    <rect x="5" y="5" width="190" height="190" rx="12" fill="none" stroke="#000"/>
+    <path d="${star}Z" fill="none" stroke="#000"/>
+    <circle cx="100" cy="100" r="70" fill="none" stroke="#c00"/>
+    <path d="${spiral}" fill="none" stroke="#c00"/>
+    <path d="M20,180 C60,140 140,220 180,180" fill="none" stroke="#000"/>
+  </svg>`;
+}
+// Example: hand-drafting style engineering drawing of a flange (made by examples/make_technical_drawing.py)
+const FLANGE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="200mm" height="140mm" viewBox="0 0 200 140"><path fill="none" stroke="#000" d="M0,140L200,140L200,0L0,0L0,140M7,135L5,135L7,133L7,132.5L6.5,132L5.5,132L5,132.5M5.5,129L6.5,129M6,129L6,126L5.5,126.5M8.75,128.75L8.75,129M13.25,129L13.25,127L14.25,126L15.25,127L15.25,129M15.25,127.5L13.25,127.5M16,126L16,129L18,129M20.75,129L18.75,129L18.75,126M18.75,132L20.75,132M19.75,132L19.75,135M18,135L18,133L17,132L16,133L16,135M15.25,135L15.25,132L14.25,133.5L13.25,132L13.25,135M16,133.5L18,133.5M21.5,133.5L23,133.5M24.25,133.5L25.75,133.5L26.25,133L26.25,132.5L25.75,132L24.25,132L24.25,135M23.5,135L21.5,135L21.5,132L23.5,132M25.25,133.5L26.25,135M27.5,135L28.5,135M28,135L28,132M27.5,132L28.5,132M29.75,133.5L31.75,133.5M31.75,135L31.75,133L30.75,132L29.75,133L29.75,135M32.5,132L32.5,135L34.5,135M36.25,134.5L36.25,134.25M36.25,133L36.25,132.75M35.25,129L35.25,126L37.25,129L37.25,126M38,128.5L38.5,129L39.5,129L40,128.5L40,128L39.5,127.5L38.5,127.5L38,127L38,126.5L38.5,126L39.5,126L40,126.5M41.25,126L42.25,126M41.75,126L41.75,129M41.25,129L42.25,129M44,129L43.5,128.5L43.5,126.5L44,126L45,126L45.5,126.5L45.5,128.5L45,129L44,129M46.25,129L46.25,126L48.25,129L48.25,126M49,128.5L49.5,129L50.5,129L51,128.5L51,128L50.5,127.5L49.5,127.5L49,127L49,126.5L49.5,126L50.5,126L51,126.5M55,126L56,126M55.5,126L55.5,129M55,129L56,129M57.25,129L57.25,126L59.25,129L59.25,126M62.75,129L62.75,126L63.75,127.5L64.75,126L64.75,129M65.5,129L65.5,126L66.5,127.5L67.5,126L67.5,129M53.75,135L51.75,135L51.75,132M51,132L49,132L49,135L51,135M50.5,133.5L49,133.5M47.75,133.5L46.25,133.5M45.5,132L43.5,132M42.75,132.5L42.25,132L41.25,132L40.75,132.5L40.75,133L41.25,133.5L42.25,133.5L42.75,134L42.75,134.5L42.25,135L41.25,135L40.75,134.5M44.5,135L44.5,132M48.25,132L46.25,132L46.25,135L48.25,135M34.5,129L32.5,129L32.5,126L34.5,126M34,127.5L32.5,127.5M31.75,129L31.75,126L30.75,127.5L29.75,126L29.75,129M28.5,129L27.5,129M28,129L28,126M27.5,126L28.5,126M24.25,129L24.25,126L25.25,126L26.25,127L26.25,128L25.25,129L24.25,129M8.75,134.75L8.75,135M34.4,114L34.4,110.5L36.73,110.5M36.15,112.25L34.4,112.25M37.6,112.25L39.35,112.25L39.94,111.67L39.94,111.08L39.35,110.5L37.6,110.5L37.6,114M38.77,112.25L39.94,114M41.4,114L40.81,113.42L40.81,111.08L41.4,110.5L42.56,110.5L43.15,111.08L43.15,113.42L42.56,114L41.4,114M44.02,114L44.02,110.5L46.35,114L46.35,110.5M47.23,110.5L49.56,110.5M48.4,110.5L48.4,114M53.65,110.5L54.81,114L55.98,110.5M57.44,110.5L58.6,110.5M58.02,110.5L58.02,114M57.44,114L58.6,114M60.06,112.25L61.81,112.25M62.4,110.5L60.06,110.5L60.06,114L62.4,114M63.27,110.5L63.85,114L64.44,112.25L65.02,114L65.6,110.5M61.33,105L61.33,102.67L60.17,101.5L59,102.67L59,105M59,103.25L61.33,103.25M57,103.5L50,103.5M50,103.5L50,100.5M50,99L50,89M50,87.5L50,86M50,84.5L50,74.5M50,73L50,71.5M50,70L50,60M50,58.5L50,57M50,55.5L50,45.5M50,44L50,42.5M50,41L50,31M50,29.5L50,28M50,26.5L50,25M50,23.5L50,20.5M50,20.5L57,20.5M59,20.25L61.33,20.25M61.33,22L61.33,19.67L60.17,18.5L59,19.67L59,22M54.1,21.28L57,20.5L54.1,19.72M49.25,14.5L47.25,14.5L49.25,12.5L49.25,12L48.75,11.5L47.75,11.5L47.25,12M46.5,11.5L44.5,11.5L44.5,13L46,13L46.5,13.5L46.5,14L46,14.5L44.5,14.5M42.25,14L41.75,13.5L41.75,12.5L42.25,12L43.25,12L43.75,12.5L43.75,13.5L43.25,14L42.25,14M41.75,14.5L43.75,11.5M36.25,14.5L36.25,11.5L37.25,11.5L38.25,12.5L38.25,13.5L37.25,14.5L36.25,14.5M35.5,14L35,14.5L34,14.5L33.5,14L33.5,12L34,11.5L35,11.5L35.5,12M30.75,13L32.25,13L32.75,12.5L32.75,12L32.25,11.5L30.75,11.5L30.75,14.5M27.25,11.5L27.25,14.5L25.25,11.5L25.25,14.5M23,14.5L22.5,14L22.5,12L23,11.5L24,11.5L24.5,12L24.5,14L24,14.5L23,14.5M18.5,13L19,13.5L19,14L18.5,14.5L17.5,14.5L17,14L17,13.5L17.5,13L18.5,13L19,12.5L19,12L18.5,11.5L17.5,11.5L17,12L17,12.5L17.5,13M16.25,11.5L14.25,14.5M14.75,14L14.25,13.5L14.25,12.5L14.75,12L15.75,12L16.25,12.5L16.25,13.5L15.75,14L14.75,14M10.75,14.5L8.75,11.5M10.75,11.5L8.75,14.5M7.5,14.5L7.5,11.5L6,13.5L8,13.5M6,16L38,16L47.17,33.17M46.5,36L56.5,36M54,36L53.86,34.96L53.46,34L52.83,33.17L52,32.54L51.04,32.14L50,32L48.96,32.14L48,32.54L47.17,33.17L46.54,34L46.14,34.96L46,36L46.14,37.04L46.54,38L47.17,38.83L48,39.46L48.96,39.86L50,40L51.04,39.86L52,39.46L52.83,38.83L53.46,38L53.86,37.04L54,36M51.84,36.07L53.26,36.21L54.67,36.42L56.07,36.72L57.45,37.09L58.81,37.54L60.14,38.06L61.44,38.65M62.76,39.35L63.41,39.73L64.05,40.12M65.29,40.97L66.42,41.84L67.5,42.77L68.53,43.76L69.5,44.81L70.42,45.9L71.27,47.05L72.06,48.24M72.82,49.53L73.17,50.2L73.5,50.87M74.1,52.24L74.6,53.58L75.02,54.95L75.37,56.33L75.65,57.73L75.84,59.15L75.96,60.57L76,62M76,62L75.97,63.29L75.87,64.57L75.71,65.85M75.45,67.32L75.28,68.06L75.1,68.78M76,68.5L76,58.5M76,57L76,55.5M77,62L67,62M68,62L67.88,59.91L67.51,57.85L66.91,55.84L66.09,53.92L65.04,52.11L63.79,50.43L62.35,48.91L60.75,47.56L59,46.41L57.13,45.47L55.16,44.76L53.13,44.27L51.05,44.03L48.95,44.03L46.87,44.27L44.84,44.76L42.87,45.47L41,46.41L39.25,47.56L37.65,48.91L36.21,50.43L34.96,52.11L33.91,53.92L33.09,55.84L32.49,57.85L32.12,59.91L32,62L32.12,64.09L32.49,66.15L33.09,68.16L33.91,70.08L34.96,71.89L36.21,73.57L37.65,75.09L39.25,76.44L41,77.59L42.87,78.53L44.84,79.24L46.87,79.73L48.95,79.97L51.05,79.97L53.13,79.73L55.16,79.24L57.13,78.53L59,77.59L60.75,76.44L62.35,75.09L63.79,73.57L65.04,71.89L66.09,70.08L66.91,68.16L67.51,66.15L67.88,64.09L68,62M65.5,62L64,62M62.5,62L52.5,62M51,62L49.5,62M48,62L38,62M36.5,62L35,62M33.5,62L23.5,62M24.01,62.82L24.01,61.39L24.08,59.96L24.23,58.54L24.46,57.13L24.77,55.74L25.15,54.36L25.6,53.01M26.16,51.62L26.47,50.93L26.8,50.26M27.52,48.94L28.27,47.73L29.09,46.55L29.96,45.43L30.91,44.35L31.9,43.33L32.96,42.37L34.06,41.46M35.27,40.57L35.89,40.16L36.53,39.76M37.83,39.02L39.12,38.39L40.43,37.83L41.77,37.34L43.14,36.92L44.52,36.58L45.93,36.32L47.35,36.14M48.84,36.03L49.59,36L50.34,36M45,36L43.5,36M45.12,30.98L47.17,33.17L46.49,30.25M24,55.5L24,65.5M24.28,65.8L24.18,65.06L24.1,64.32M24,67L24,68.5M24.54,67.28L24.87,68.67L25.27,70.04L25.75,71.39L26.31,72.7L26.93,73.99L27.62,75.24L28.38,76.45M29.25,77.67L29.71,78.26L30.19,78.84M31.19,79.95L32.21,80.96L33.28,81.91L34.4,82.8L35.56,83.62L36.77,84.38L38.02,85.08L39.31,85.7M40.69,86.28L41.39,86.53L42.1,86.77M43.55,87.19L44.94,87.5L46.35,87.74L47.77,87.9L49.19,87.99L50.62,87.99L52.05,87.92L53.47,87.77M53.5,88L43.5,88M54,88L53.86,86.96L53.46,86L52.83,85.17L52,84.54L51.04,84.14L50,84L48.96,84.14L48,84.54L47.17,85.17L46.54,86L46.14,86.96L46,88L46.14,89.04L46.54,90L47.17,90.83L48,91.46L48.96,91.86L50,92L51.04,91.86L52,91.46L52.83,90.83L53.46,90L53.86,89.04L54,88M55,88L56.5,88M56.41,87.2L55.68,87.37L54.95,87.52M57.85,86.79L59.2,86.32L60.52,85.77L61.81,85.16L63.07,84.48L64.28,83.73L65.45,82.91L66.58,82.03M67.71,81.04L68.25,80.52L68.77,79.99M69.78,78.87L70.68,77.76L71.51,76.6L72.28,75.4L72.98,74.16L73.62,72.87L74.18,71.56L74.67,70.22M78.5,62L80,62M80,62L79.86,60.96L79.46,60L78.83,59.17L78,58.54L77.04,58.14L76,58L74.96,58.14L74,58.54L73.17,59.17L72.54,60L72.14,60.96L72,62L72.14,63.04L72.54,64L73.17,64.83L74,65.46L74.96,65.86L76,66L77.04,65.86L78,65.46L78.83,64.83L79.46,64L79.86,63.04L80,62M81.5,62L91,62M93.8,63L93.8,61L96.8,62.5M96.8,59.75L96.3,60.25L94.3,60.25L93.8,59.75L93.8,58.75L94.3,58.25L96.3,58.25L96.8,58.75L96.8,59.75M96.3,59.75L94.3,58.75M93.8,63.75L96.8,65.75M96.3,65.25L95.8,65.75L94.8,65.75L94.3,65.25L94.3,64.25L94.8,63.75L95.8,63.75L96.3,64.25L96.3,65.25M101,62L111,62M112.5,62L114,62M115.5,62L125.5,62M127,62L128.5,62M130,62L137,62M137.3,62.5L137.3,61.5M137.3,60.25L137.3,58.75L137.8,58.25L138.3,58.25L138.8,58.75L138.8,59.75L138.3,60.25L136.3,60.25L135.8,59.75L135.8,58.75L136.3,58.25M136.3,63L135.8,62.5L135.8,61.5L136.3,61L136.8,61L137.3,61.5L137.8,61L138.3,61L138.8,61.5L138.8,62.5L138.3,63M138.3,65.25L137.8,65.75L136.8,65.75L136.3,65.25L136.3,64.25L136.8,63.75L137.8,63.75L138.3,64.25L138.3,65.25M138.8,65.75L135.8,63.75M134,72L152,72M150,72L150,52M152,52L134,52M133,49.95L130.95,52M127.41,52L133,46.41M134,44L142,44M140,44L140,80M142,80L134,80M133,81L133,109M133,107L105,107M105,109L105,98M105,97L115,97L115,92L105,92L105,97M104,97L96,97M98,97L98,27M96,27L104,27M105,26L105,16M105,18L115,18M115,16L115,26M113.52,27L108.52,32M105,32L115,32L115,27L105,27L105,32M105,31.99L109.99,27M106.45,27L105,28.45M98.78,29.9L98,27L97.22,29.9M102,36L112,36M113.5,36L115,36M116.5,36L118,36M114.66,40L105,49.66M105,52L133,52L133,44L115,44L115,40L105,40L105,52M106.2,52L115,43.2M117.73,44L109.73,52M113.27,52L121.27,44M124.81,44L116.81,52M120.34,52L128.34,44M131.88,44L123.88,52M139.22,46.9L140,44L140.78,46.9M149.22,54.9L150,52L150.78,54.9M148.8,59.75L148.3,60.25L146.3,60.25L145.8,59.75L145.8,58.75L146.3,58.25L148.3,58.25L148.8,58.75L148.8,59.75M148.3,59.75L146.3,58.75M148.8,61L148.8,63L146.8,61L146.3,61L145.8,61.5L145.8,62.5L146.3,63M145.8,63.75L148.8,65.75M148.3,65.25L147.8,65.75L146.8,65.75L146.3,65.25L146.3,64.25L146.8,63.75L147.8,63.75L148.3,64.25L148.3,65.25M149.22,69.1L150,72L150.78,69.1M140.78,77.1L140,80L139.22,77.1M133,78.23L131.23,80M127.7,80L133,74.7M132.16,72L124.16,80M120.63,80L128.63,72M125.09,72L117.09,80M115,82.09L113.09,84M109.55,84L121.55,72M118.02,72L106.02,84M105,84L115,84L115,80L133,80L133,72L105,72L105,84M105,81.48L114.48,72M110.95,72L105,77.95M105,74.41L107.41,72M112,88L102,88M105.09,92L105,92.09M105,95.63L108.63,92M112.16,92L107.16,97M110.7,97L115,92.7M115,96.23L114.23,97M116.62,103.3L117.12,102.8L118.12,102.8L118.62,103.3L118.62,103.8L116.62,105.8L118.62,105.8M119.88,104.3L119.38,103.8L119.38,103.3L119.88,102.8L120.88,102.8L121.38,103.3L121.38,103.8L120.88,104.3L119.88,104.3L119.38,104.8L119.38,105.3L119.88,105.8L120.88,105.8L121.38,105.3L121.38,104.8L120.88,104.3M123.38,111L123.38,114.5L121.04,111L121.04,114.5M118.42,114.5L117.83,113.92L117.83,111.58L118.42,111L119.58,111L120.17,111.58L120.17,113.92L119.58,114.5L118.42,114.5M116.38,114.5L115.21,114.5M115.79,114.5L115.79,111M115.21,111L116.38,111M113.75,111L111.42,111M110.54,111.58L109.96,111L108.79,111L108.21,111.58L108.21,113.92L108.79,114.5L109.96,114.5L110.54,113.92M112.58,114.5L112.58,111M107.33,111L105,111L105,114.5L107.33,114.5M106.75,112.75L105,112.75M104.12,111.58L103.54,111L102.38,111L101.79,111.58L101.79,112.17L102.38,112.75L103.54,112.75L104.12,113.33L104.12,113.92L103.54,114.5L102.38,114.5L101.79,113.92M107.9,107.78L105,107L107.9,106.22M98.78,94.1L98,97L97.22,94.1M113.5,88L115,88M116.5,88L118,88M130.1,106.22L133,107L130.1,107.78M129.79,112.75L127.46,112.75M127.46,114.5L127.46,112.17L128.62,111L129.79,112.17L129.79,114.5M131.25,112.75L132.42,112.75M133.88,112.75L136.21,112.75M136.21,114.5L136.21,112.17L135.04,111L133.88,112.17L133.88,114.5M129.5,119L129.5,125L133.5,125M135,125L135,121L137,119L139,121L139,125M140.5,125L140.5,119L144.5,125L144.5,119M148,122L150,122L150,124L149,125L147,125L146,124L146,120L147,119L149,119L150,120M151.5,122L154.5,122M155.5,119L151.5,119L151.5,125L155.5,125M160,128L160,116M166.75,121L167.25,124L167.75,122.5L168.25,124L168.75,121M170.5,122.5L171.5,122.5L171.5,123.5L171,124L170,124L169.5,123.5L169.5,121.5L170,121L171,121L171.5,121.5M175.5,123.5L176.5,121.5M178.25,123.5L179.25,121.5M181,121.5L181.5,121L181.5,124M181,124L182,124M178.25,124L177.75,123.5L177.75,121.5L178.25,121L179.25,121L179.75,121.5L179.75,123.5L179.25,124L178.25,124M175.5,124L175,123.5L175,121.5L175.5,121L176.5,121L177,121.5L177,123.5L176.5,124L175.5,124M175,132.5L175,135.5L177,135.5M178.25,135.5L177.75,135L177.75,133L178.25,132.5L179.25,132.5L179.75,133L179.75,135L179.25,135.5L178.25,135.5M181.5,135.5L181.5,132.5M180.5,132.5L182.5,132.5M183.25,132.5L185.25,132.5M184.25,132.5L184.25,135.5M186,134L187.5,134M188.75,134L190.25,134L190.75,133.5L190.75,133L190.25,132.5L188.75,132.5L188.75,135.5M188,135.5L186,135.5L186,132.5L188,132.5M189.75,134L190.75,135.5M200,128L120,128M124,125L124,119L128,119M127,122L124,122M135,122L139,122M136,132.5L134,132.5L134,135.5L136,135.5M135.5,134L134,134M133.25,135.5L131.25,135.5L131.25,132.5M130.5,134L128.5,134M127.75,133L127.25,132.5L126.25,132.5L125.75,133L125.75,135L126.25,135.5L127.25,135.5L127.75,135M128.5,135.5L128.5,133.5L129.5,132.5L130.5,133.5L130.5,135.5M125,133L124.5,132.5L123.5,132.5L123,133L123,133.5L123.5,134L124.5,134L125,134.5L125,135L124.5,135.5L123.5,135.5L123,135M120,140L120,116L200,116M172.25,134L173.75,134L174.25,133.5L174.25,133L173.75,132.5L172.25,132.5L172.25,135.5M167.25,135.5L168.75,132.5L166.75,132.5M165.5,132.5L164.5,132.5M165,132.5L165,135.5M164.5,135.5L165.5,135.5M159.5,135L159.5,134.75M159.5,133.5L159.5,133.25M157.75,132.5L156.75,134L155.75,132.5M156.75,134L156.75,135.5M154.5,134L155,134.5L155,135L154.5,135.5L153,135.5M153,135.5L153,132.5L154.5,132.5L155,133L155,133.5L154.5,134L153,134M146.5,135.5L145.5,135.5M146,135.5L146,132.5L145.5,133M143.25,133.25L143.25,133.5M143.25,134.75L143.25,135M141,135.5L140,135.5M140.5,135.5L140.5,132.5L140,133M150,128L150,140M164,124L164,121L165,121L166,122L166,123L165,124L164,124M105,46.13L111.13,40M107.59,40L105,42.59M112.06,32L115,29.06M112.1,18.78L115,18L112.1,17.22M110.88,16.8L110.38,16.3L110.38,14.3L110.88,13.8L111.88,13.8L112.38,14.3L112.38,16.3L111.88,16.8L110.88,16.8M110.88,16.3L111.88,14.3M109.12,16.8L108.12,16.8M107.9,17.22L105,18L107.9,18.78M108.62,16.8L108.62,13.8L108.12,14.3M85,62L84.94,59.91L84.75,57.82L84.44,55.75L84,53.7L83.45,51.68L82.77,49.7L81.97,47.76L81.07,45.88L80.05,44.05L78.92,42.28L77.69,40.59L76.36,38.97L74.93,37.44L73.42,35.99L71.82,34.64L70.15,33.38L68.4,32.23L66.59,31.18L64.71,30.24L62.79,29.42L60.82,28.71L58.81,28.13L56.76,27.66L54.7,27.32L52.62,27.1L50.52,27L48.43,27.04L46.34,27.19L44.27,27.47L42.21,27.88L40.19,28.4L38.19,29.05L36.24,29.82L34.34,30.7L32.5,31.69L30.72,32.79L29.01,34L27.37,35.3L25.81,36.7L24.34,38.19L22.97,39.77L21.68,41.43L20.5,43.16L19.43,44.96L18.47,46.81L17.61,48.73L16.88,50.69L16.26,52.69L15.76,54.72L15.39,56.78L15.14,58.86L15.02,60.95L15.02,63.05L15.14,65.14L15.39,67.22L15.76,69.28L16.26,71.31L16.88,73.31L17.61,75.27L18.47,77.19L19.43,79.04L20.5,80.84L21.68,82.57L22.97,84.23L24.34,85.81L25.81,87.3L27.37,88.7L29.01,90L30.72,91.21L32.5,92.31L34.34,93.3L36.24,94.18L38.19,94.95L40.19,95.6L42.21,96.12L44.27,96.53L46.34,96.81L48.43,96.96L50.52,97L52.62,96.9L54.7,96.68L56.76,96.34L58.81,95.87L60.82,95.29L62.79,94.58L64.71,93.76L66.59,92.82L68.4,91.77L70.15,90.62L71.82,89.36L73.42,88.01L74.93,86.56L76.36,85.03L77.69,83.41L78.92,81.72L80.05,79.95L81.07,78.12L81.97,76.24L82.77,74.3L83.45,72.32L84,70.3L84.44,68.25L84.75,66.18L84.94,64.09L85,62M60,62L59.78,59.92L59.14,57.93L58.09,56.12L56.69,54.57L55,53.34L53.09,52.49L51.05,52.05L48.95,52.05L46.91,52.49L45,53.34L43.31,54.57L41.91,56.12L40.86,57.93L40.22,59.92L40,62L40.22,64.08L40.86,66.07L41.91,67.88L43.31,69.43L45,70.66L46.91,71.51L48.95,71.95L51.05,71.95L53.09,71.51L55,70.66L56.69,69.43L58.09,67.88L59.14,66.07L59.78,64.08L60,62M28,62L27.86,60.96L27.46,60L26.83,59.17L26,58.54L25.04,58.14L24,58L22.96,58.14L22,58.54L21.17,59.17L20.54,60L20.14,60.96L20,62L20.14,63.04L20.54,64L21.17,64.83L22,65.46L22.96,65.86L24,66L25.04,65.86L26,65.46L26.83,64.83L27.46,64L27.86,63.04L28,62M22,62L20.5,62M19,62L9,62M54.1,102.72L57,103.5L54.1,104.28"/></svg>`;
+function calibrationDrawing() {
+  // Drawn in bed coordinates: frame of the reachable area + crosses at known points.
+  const r = reach(), m = 5, paths = [];
+  paths.push([[r.minX + m, r.minY + m], [r.maxX - m, r.minY + m], [r.maxX - m, r.maxY - m], [r.minX + m, r.maxY - m], [r.minX + m, r.minY + m]]);
+  for (const [x, y] of [[r.minX + 20, r.minY + 20], [r.maxX - 20, r.minY + 20], [(r.minX + r.maxX) / 2, (r.minY + r.maxY) / 2], [r.minX + 20, r.maxY - 20], [r.maxX - 20, r.maxY - 20]]) {
+    paths.push([[x - 6, y], [x + 6, y]], [[x, y - 6], [x, y + 6]]);
+  }
+  // arrow pointing to the back of the bed (+Y)
+  const cx = (r.minX + r.maxX) / 2, cy = (r.minY + r.maxY) / 2;
+  paths.push([[cx, cy + 15], [cx, cy + 40]], [[cx - 6, cy + 32], [cx, cy + 40], [cx + 6, cy + 32]]);
+  // Express as an SVG-like drawing whose bbox == bed coords, y flipped so toBed() maps 1:1.
+  const H = 1000; const flip = paths.map(p => p.map(([x, y]) => [x, H - y]));
+  const d = finishDrawing([{ colour: "rgb(0, 0, 0)", paths: flip }], "calibration", [["info", "Calibration pattern: the frame should run 5 mm inside the reachable area. Measure the centre cross from the bed's front-left corner and correct the pen offset."]]);
+  d.fixed = { x0: d.bbox.minX, y0: H - d.bbox.maxY, w: d.bbox.maxX - d.bbox.minX, h: d.bbox.maxY - d.bbox.minY };
+  return d;
+}
+
+// ---------------------------------------------------------------- UI
+const cv = $("cv"), ctx = cv.getContext("2d");
+let lastPlan = null;
+
+function notes(list) {
+  $("msgs").innerHTML = ""; for (const [cls, text] of list) { const d = document.createElement("div"); d.className = cls; d.textContent = text; $("msgs").appendChild(d); }
+}
+
+function render() {
+  const W = cv.width, H = cv.height, pad = 30;
+  const sc = Math.min((W - 2 * pad) / S.bedX, (H - 2 * pad) / S.bedY);
+  const X = x => pad + x * sc, Y = y => H - pad - y * sc;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#eef1f6"; ctx.fillRect(X(0), Y(S.bedY), S.bedX * sc, S.bedY * sc);
+  ctx.strokeStyle = "#c7d2e3"; ctx.lineWidth = 2; ctx.strokeRect(X(0), Y(S.bedY), S.bedX * sc, S.bedY * sc);
+  const r = reach(); ctx.fillStyle = "rgba(30,125,50,.10)"; ctx.fillRect(X(r.minX), Y(r.maxY), (r.maxX - r.minX) * sc, (r.maxY - r.minY) * sc);
+  ctx.strokeStyle = "#9fd3a8"; ctx.setLineDash([6, 4]); ctx.strokeRect(X(r.minX), Y(r.maxY), (r.maxX - r.minX) * sc, (r.maxY - r.minY) * sc); ctx.setLineDash([]);
+  ctx.fillStyle = "#677084"; ctx.font = "16px system-ui"; ctx.fillText("FRONT (your side)", X(S.bedX / 2) - 70, H - 8); ctx.fillText("0,0", X(0) - 4, H - 8);
+  ctx.fillText(`${Math.round(r.maxX - r.minX)} × ${Math.round(r.maxY - r.minY)} mm reachable`, X(r.minX) + 6, Y(r.maxY) + 20);
+  const st = $("stats"); const msgs = drawing ? drawing.notes.slice() : [];
+  if (!drawing) { st.textContent = "Load an SVG to begin."; $("dl").disabled = true; $("sendDrawing").disabled = true; notes(msgs); return; }
+  const groups = plan(); lastPlan = groups;
+  let nseg = 0; for (const g of groups) for (const p of g.paths) nseg += p.length - 1;
+  let draw = 0, travel = 0, lifts = 0, pos = [S.x0, S.y0], out = false, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const g of groups) for (const p of g.paths) {
+    ctx.strokeStyle = "rgba(232,113,10,.55)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(pos[0]), Y(pos[1])); ctx.lineTo(X(p[0][0]), Y(p[0][1])); ctx.stroke();
+    travel += Math.hypot(p[0][0] - pos[0], p[0][1] - pos[1]); lifts++;
+    ctx.strokeStyle = S.colours && g.colour !== "all" ? g.colour : "#1d2330"; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(X(p[0][0]), Y(p[0][1]));
+    for (let i = 1; i < p.length; i++) { ctx.lineTo(X(p[i][0]), Y(p[i][1])); draw += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); }
+    ctx.stroke(); pos = p[p.length - 1];
+    for (const [x, y] of p) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+  }
+  const eps = 1e-6; out = minX < r.minX - eps || maxX > r.maxX + eps || minY < r.minY - eps || maxY > r.maxY + eps;
+  const zd = S.press + S.lift, za = 100, zt = 2 * (zd > S.vZ ** 2 / za ? zd / S.vZ + S.vZ / za : 2 * Math.sqrt(zd / za));   // i7: Z accel max 100 mm/s²
+  const secs = draw / S.vDraw + travel / S.vTravel + lifts * (zt + 2 * Math.sqrt(4 / S.accel)) + nseg * S.vDraw / S.accel * 0.5;
+  st.innerHTML = `<span><b>${groups.reduce((a, g) => a + g.paths.length, 0)}</b> strokes</span><span><b>${groups.length}</b> pen colour(s)</span>` +
+    `<span>draw <b>${(draw / 1000).toFixed(2)}</b> m</span><span>travel <b>${(travel / 1000).toFixed(2)}</b> m</span><span>≈ <b>${Math.ceil(secs / 60)}</b> min</span>`;
+  if (out) msgs.push(["warn", "Part of the drawing is outside the area the pen can reach. Use “Fit to drawable area” or make it smaller."]);
+  if (S.zTouch - S.press < 2) msgs.push(["warn", "Pen-down height is under 2 mm: the nozzle gets very close to the paper. Raise the pen-touch height."]);
+  if (!out) msgs.push(["good", `Ready: ${drawing.name}`]);
+  notes(msgs); $("dl").disabled = out; $("sendDrawing").disabled = out;
+}
+
+function setDrawing(d) {
+  drawing = d;
+  if (d.fixed) { S.rot = false; Object.assign(S, d.fixed); S.keep = false; }
+  else { const [sw, sh] = srcSize(); S.keep = true; fitToArea(sw, sh); }
+  writeFields(); save(); render();
+}
+function fitToArea(sw, sh) {
+  const r = reach(), m = 5; const aw = r.maxX - r.minX - 2 * m, ah = r.maxY - r.minY - 2 * m;
+  const k = Math.min(aw / sw, ah / sh); S.w = +(sw * k).toFixed(2); S.h = +(sh * k).toFixed(2); centerOnArea();
+}
+function centerOnArea() { const r = reach(); S.x0 = +((r.minX + r.maxX - S.w) / 2).toFixed(2); S.y0 = +((r.minY + r.maxY - S.h) / 2).toFixed(2); }
+
+function onChange(e) {
+  const k = e.target.id; const before = { w: S.w, h: S.h };
+  for (const f of fields) if ($(f)) S[f] = readField(f);
+  if (k === "rot") { S.w = before.h; S.h = before.w; }
+  if (k === "quality" && PRESETS[S.quality]) Object.assign(S, PRESETS[S.quality]);
+  else if (["press", "lift", "vDraw", "vTravel", "accel"].includes(k)) S.quality = "custom";
+  if (drawing && S.keep && (k === "w" || k === "h")) {
+    const [sw, sh] = srcSize(); const ar = sh / sw;
+    if (k === "h") S.w = +(S.h / ar).toFixed(2); else if (k === "w") S.h = +(S.w * ar).toFixed(2);
+  }
+  if (k === "tol" || k === "strokeOnly") { if (lastSVG) try { drawing = loadSVGText(lastSVG.text, lastSVG.name); } catch (err) { notes([["warn", err.message]]); } }
+  writeFields(); save(); render();
+}
+
+let lastSVG = null;
+function openText(text, name) {
+  try { lastSVG = { text, name }; setDrawing(loadSVGText(text, name)); }
+  catch (err) { drawing = null; render(); notes([["warn", err.message]]); }
+}
+// ---------------------------------------------------------------- Wi-Fi upload (Klipper / Moonraker HTTP API)
+function sendNote(cls, text) { const d = $("sendMsg"); d.innerHTML = ""; const e = document.createElement("div"); e.className = cls; e.textContent = text; d.appendChild(e); }
+function validIp() { return /^[\w.-]+$/.test(S.printerIp || ""); }
+async function sendToPrinter(name, text) {
+  if (!validIp()) return sendNote("warn", "Enter the printer's IP address first (shown on the printer's screen).");
+  const url = `http://${S.printerIp}:${S.printerPort}/server/files/upload`;
+  const form = () => { const f = new FormData(); f.append("file", new Blob([text], { type: "text/plain" }), name); f.append("root", "gcodes"); if (S.startNow) f.append("print", "true"); return f; };
+  sendNote("info", `Uploading ${name} to ${S.printerIp}…`);
+  const ok = S.startNow ? `Sent and started: ${name}. Keep the pen pulled up until the countdown.` : `Sent: ${name}. Start it from Fluidd (pen up, bed empty) - not from the printer screen.`;
+  try {
+    const r = await fetch(url, { method: "POST", body: form() });
+    if (r.ok) return sendNote("good", ok);
+    return sendNote("warn", `The printer answered with error ${r.status}. Try uploading the downloaded file in Fluidd instead.`);
+  } catch (e) {
+    // The printer may not allow this page to read its reply (CORS). Send again without reading the reply.
+    try {
+      await fetch(url, { method: "POST", body: form(), mode: "no-cors" });
+      return sendNote("info", `Sent ${name}, but the printer didn't confirm it. Check its file list (screen or Fluidd)${S.startNow ? "; it may already be starting, so keep the pen pulled up" : ""}.`);
+    } catch (e2) {
+      return sendNote("warn", `Couldn't reach ${S.printerIp}:${S.printerPort}. Check the IP, that you're on the same Wi-Fi, and the port (7125 is Klipper's default). Or download the file and upload it in Fluidd.`);
+    }
+  }
+}
+
+function download(name, text) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+for (const f of fields) if ($(f)) $(f).addEventListener("change", onChange);
+$("drop").onclick = () => $("file").click();
+$("file").onchange = e => { const f = e.target.files[0]; if (f) f.text().then(t => openText(t, f.name)); };
+$("drop").ondragover = e => { e.preventDefault(); $("drop").classList.add("over"); };
+$("drop").ondragleave = () => $("drop").classList.remove("over");
+$("drop").ondrop = e => { e.preventDefault(); $("drop").classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) f.text().then(t => openText(t, f.name)); };
+$("demo").onclick = () => openText(demoSVG(), "demo.svg");
+$("flange").onclick = () => { openText(FLANGE_SVG, "flange_drawing.svg"); $("actual").click(); };
+$("calib").onclick = () => { lastSVG = null; setDrawing(calibrationDrawing()); };
+$("fit").onclick = () => { if (!drawing) return; const [sw, sh] = srcSize(); fitToArea(sw, sh); writeFields(); save(); render(); };
+$("actual").onclick = () => { if (!drawing || !drawing.mmPerUnit) return; const [sw, sh] = srcSize(); S.w = +(sw * drawing.mmPerUnit).toFixed(2); S.h = +(sh * drawing.mmPerUnit).toFixed(2); centerOnArea(); writeFields(); save(); render(); };
+$("center").onclick = () => { centerOnArea(); writeFields(); save(); render(); };
+$("reset").onclick = () => { for (const k of ["bedX", "bedY", "offX", "offY", "home", "waitMode", "dwell", "quality", "press", "lift", "vDraw", "vTravel", "vZ", "accel", "joinGap"]) S[k] = DEFAULTS[k]; writeFields(); save(); render(); };
+$("dl").onclick = () => { if (!lastPlan) return; const base = (drawing.name || "drawing").replace(/\.svg$/i, ""); download(`${base}_i7plot.gcode`, buildGcode(lastPlan, base)); };
+$("dlSetup").onclick = () => download("i7plot_pen_setup.gcode", setupGcode());
+$("sendDrawing").onclick = () => { if (!lastPlan) return; const base = (drawing.name || "drawing").replace(/\.svg$/i, "").replace(/[^\w.-]+/g, "_"); sendToPrinter(`${base}_i7plot.gcode`, buildGcode(lastPlan, base)); };
+$("sendSetup").onclick = () => sendToPrinter("i7plot_pen_setup.gcode", setupGcode());
+$("openFluidd").onclick = () => { if (!validIp()) return sendNote("warn", "Enter the printer's IP address first."); window.open(`http://${S.printerIp}:4408`, "_blank"); };
+
+writeFields(); render();
+// expose for automated tests
+window.i7 = { S, parsePathData, flattenPath, loadSVGText, buildGcode, plan, setDrawing, openText, calibrationDrawing, reach, get drawing() { return drawing; } };
+</script>
+</body>
+</html>

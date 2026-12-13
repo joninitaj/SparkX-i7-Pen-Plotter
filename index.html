@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SparkX i7 Pen Plotter</title>
+<meta name="description" content="Turn a Creality SparkX i7 into a pen plotter: a swap-on plotter face, a free browser tool and a photo-to-drawing converter.">
+<style>
+  :root { --ink: #1d2b4f; --paper: #f7f3ea; --accent: #e0782a; --muted: #5d6475; --line: #e2dccd; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #222; background: var(--paper); }
+  header { background: var(--ink); color: #fff; padding: 56px 20px 64px; text-align: center; }
+  header h1 { margin: 0 0 10px; font-size: clamp(30px, 5vw, 48px); letter-spacing: -0.5px; }
+  header p { margin: 0 auto 26px; max-width: 640px; color: #cdd5ea; font-size: 19px; }
+  .btn { display: inline-block; margin: 6px; padding: 12px 22px; border-radius: 8px; font-weight: 600; text-decoration: none; }
+  .primary { background: var(--accent); color: #fff; }
+  .ghost { border: 2px solid #cdd5ea; color: #fff; }
+  main { max-width: 1040px; margin: 0 auto; padding: 0 20px 60px; }
+  section { margin-top: 56px; }
+  h2 { font-size: 26px; margin: 0 0 14px; color: var(--ink); }
+  .grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; color: var(--ink); }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  figure { margin: 0; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  figure img { display: block; width: 100%; height: 230px; object-fit: contain; background: #fbf8f1; }
+  figcaption { padding: 10px 14px; font-size: 14px; color: var(--muted); }
+  ol { padding-left: 22px; } ol li { margin: 6px 0; }
+  .warn { background: #fff4e8; border-left: 4px solid var(--accent); padding: 14px 18px; border-radius: 6px; }
+  code { background: #ece6d8; padding: 1px 6px; border-radius: 4px; font-size: 15px; }
+  pre { background: #1d2b4f; color: #e8ecf7; padding: 14px 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; }
+  footer { text-align: center; color: var(--muted); font-size: 14px; padding: 30px 20px 50px; border-top: 1px solid var(--line); }
+  a { color: #2f56a8; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SparkX i7 Pen Plotter</h1>
+  <p>Pull off your i7's toolhead face, push this one on, and draw with any pen. No tools, no screws, nothing on the printer is changed.</p>
+  <a class="btn primary" href="software/i7-plotter.html">Open the plotter tool</a>
+  <a class="btn ghost" href="https://www.crealitycloud.com/search?keyword=SparkX%20i7%20Pen%20Plotter">Printable parts (Creality Cloud)</a>
+  <a class="btn ghost" href="README.md">Full guide</a>
+</header>
+<main>
+  <section>
+    <h2>What it draws</h2>
+    <div class="grid">
+      <figure><img src="examples/samurai_preview.png" alt="Samurai portrait plot preview"><figcaption>Vector art with hidden lines</figcaption></figure>
+      <figure><img src="examples/caesar_portrait_preview.png" alt="Painting converted to cross-hatching"><figcaption>Photos and paintings as cross-hatched drawings</figcaption></figure>
+      <figure><img src="examples/homework_preview.png" alt="Handwritten engineering homework"><figcaption>Handwriting, maths and sketches</figcaption></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>The hardware</h2>
+    <div class="grid">
+      <figure><img src="docs/plotter_face_v5.png" alt="Plotter face cut-away"><figcaption>Creality's own face with a spring-loaded pen tube</figcaption></figure>
+      <figure><img src="docs/plate_face.png" alt="Face print plate"><figcaption>Plate 1: the face (tree supports)</figcaption></figure>
+      <figure><img src="docs/plate_pen_parts.png" alt="Pen parts print plate"><figcaption>Plate 2: tube, 2 springs, cap, wedge</figcaption></figure>
+    </div>
+    <div class="grid" style="margin-top:18px">
+      <div class="card"><h3>Clicks on like the original</h3><p>Built on Creality's open SparkX i7 CAD, so the latch fits exactly.</p></div>
+      <div class="card"><h3>Any pen, 7-12.6 mm</h3><p>A V-groove centres the pen; a wedge clamps it.</p></div>
+      <div class="card"><h3>Straight-down springs</h3><p>Two printed springs keep even pen pressure without sticking.</p></div>
+      <div class="card"><h3>About 45 g, no hardware</h3><p>PLA or PETG, ready-made plates and settings in the 3MF.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Get started</h2>
+    <ol>
+      <li>Download the parts from Creality Cloud, open <code>SparkX-i7-Pen-Plotter-v5.3mf</code> in Creality Print and print plates 1 and 2.</li>
+      <li>Tube into the sleeve, a spring on each ear, slide the cap in, pen in, wedge in front of the pen.</li>
+      <li>Swap the face onto the printer. For the steadiest lines, put a strip of tape across the seam between the face and the toolhead on both sides.</li>
+      <li>Open <a href="software/i7-plotter.html">the plotter tool</a>, enter your printer's IP once, pick a drawing and press <b>Plot it</b>.</li>
+      <li>With the pen pulled up and the bed empty the printer homes, then gives you 45 s to tape the paper down and drop the pen onto it.</li>
+    </ol>
+    <p class="warn"><b>Start plots from the tool or Fluidd, never from the printer's touchscreen.</b> The screen runs Creality's print preparation (heating and nozzle wiping). Plotter files never heat and never extrude.</p>
+  </section>
+
+  <section>
+    <h2>Photos to drawings</h2>
+    <p>The converter turns any photo or painting into flowing cross-hatching plus ink outlines, and writes G-code ready to plot:</p>
+    <pre>pip install numpy opencv-python scikit-image pillow
+python examples/image_to_plot.py photo.jpg --width 200 --height 140 --preset normal</pre>
+    <p>AI assistants: read <a href="AGENTS.md">AGENTS.md</a>, or install the Claude skill in <a href="ai-skill/">ai-skill/</a>.</p>
+  </section>
+</main>
+<footer>
+  Parts: OCL v1.1 (based on Creality's open SPARKX_I7 CAD) · Software: MIT · Free and non-commercial.
+</footer>
+</body>
+</html>
