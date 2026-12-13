@@ -37,9 +37,7 @@
 <header>
   <h1>SparkX i7 Pen Plotter</h1>
   <p>Pull off your i7's toolhead face, push this one on, and draw with any pen. No tools, no screws, nothing on the printer is changed.</p>
-  <a class="btn primary" href="software/i7-plotter.html">Open the plotter tool</a>
-  <a class="btn ghost" href="https://www.crealitycloud.com/search?keyword=SparkX%20i7%20Pen%20Plotter">Printable parts (Creality Cloud)</a>
-  <a class="btn ghost" href="README.md">Full guide</a>
+  <a class="btn primary" href="https://github.com/joninitaj/SparkX-i7-Pen-Plotter">Get it on GitHub</a>
 </header>
 <main>
   <section>
@@ -69,10 +67,11 @@
   <section>
     <h2>Get started</h2>
     <ol>
-      <li>Download the parts from Creality Cloud, open <code>SparkX-i7-Pen-Plotter-v5.3mf</code> in Creality Print and print plates 1 and 2.</li>
+      <li>Print the parts: the ready-to-print 3MF (Creality Print, plates 1 and 2) is on Creality Cloud. Search for <i>SparkX i7 Pen Plotter</i>.</li>
       <li>Tube into the sleeve, a spring on each ear, slide the cap in, pen in, wedge in front of the pen.</li>
       <li>Swap the face onto the printer. For the steadiest lines, put a strip of tape across the seam between the face and the toolhead on both sides.</li>
-      <li>Open <a href="software/i7-plotter.html">the plotter tool</a>, enter your printer's IP once, pick a drawing and press <b>Plot it</b>.</li>
+      <li>Download the software from <a href="https://github.com/joninitaj/SparkX-i7-Pen-Plotter">GitHub</a> (<b>Code → Download ZIP</b>, or <code>git clone</code>) and unzip it on your PC.</li>
+      <li>Open <code>software/i7-plotter.html</code> from that folder in your browser. It runs offline on your PC. Enter your printer's IP once, pick a drawing and press <b>Plot it</b>.</li>
       <li>With the pen pulled up and the bed empty the printer homes, then gives you 45 s to tape the paper down and drop the pen onto it.</li>
     </ol>
     <p class="warn"><b>Start plots from the tool or Fluidd, never from the printer's touchscreen.</b> The screen runs Creality's print preparation (heating and nozzle wiping). Plotter files never heat and never extrude.</p>
@@ -83,7 +82,12 @@
     <p>The converter turns any photo or painting into flowing cross-hatching plus ink outlines, and writes G-code ready to plot:</p>
     <pre>pip install numpy opencv-python scikit-image pillow
 python examples/image_to_plot.py photo.jpg --width 200 --height 140 --preset normal</pre>
-    <p>AI assistants: read <a href="AGENTS.md">AGENTS.md</a>, or install the Claude skill in <a href="ai-skill/">ai-skill/</a>.</p>
+    <p>Everything runs on your own PC, next to your printer.</p>
+  </section>
+
+  <section>
+    <h2>Let an AI agent do it</h2>
+    <p>The easiest way: open the downloaded folder with an AI coding agent (Claude Code, Cursor, Copilot or similar) and ask it things like <i>"turn this photo into a plot"</i>, <i>"write my homework page"</i> or <i>"why are my lines wobbly?"</i>. The repo includes <code>AGENTS.md</code>, a full guide with the printer facts and safety rules, and a ready-made Claude skill in <code>ai-skill/</code>. The agent always asks you before the printer moves.</p>
   </section>
 </main>
 <footer>
